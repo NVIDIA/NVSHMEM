@@ -158,6 +158,22 @@ def get_size(shape, dtype):
     return int(num_elements * dtype.itemsize)
 
 
+def get_span_size(shape, strides, itemsize):
+    """
+    Return the number of bytes between the first and one past the last element of a strided array.
+
+    For C- and Fortran-contiguous arrays this is the same as ``get_size()``.
+
+    Args:
+        shape (tuple of int): Shape of the array.
+        strides (tuple of int): Non-negative stride of each dimension, in bytes.
+        itemsize (int): Size in bytes of one element.
+    """
+    if 0 in shape:
+        return 0
+    return int(itemsize + sum((dim - 1) * stride for dim, stride in zip(shape, strides)))
+
+
 def dtype_nbytes(dtype: str) -> int:
     """Return the size in bytes of a single element of the given NVSHMEM dtype.
 
