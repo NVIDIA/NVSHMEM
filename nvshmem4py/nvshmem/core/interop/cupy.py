@@ -4,7 +4,7 @@
 The following are interoperability helpers for NVSHMEM4Py memory used in CuPy
 """
 import nvshmem.core
-from nvshmem.core.utils import get_size
+from nvshmem.core.utils import get_size, get_span_size
 from nvshmem.core.nvshmem_types import *
 from nvshmem.core._internal_tracking import _mr_references
 
@@ -41,6 +41,14 @@ def _is_array(array: Union[ndarray, object]) -> bool:
     if not _cupy_enabled:
         return False
     return isinstance(array, ndarray)
+
+
+def _view_like(buf: Buffer, array: ndarray) -> ndarray:
+    """
+    Helper function to view ``buf`` with the dtype, shape and strides of ``array``
+    """
+    view = cupy.from_dlpack(buf, copy=False).view(array.dtype)
+    return cupy.lib.stride_tricks.as_strided(view, shape=array.shape, strides=array.strides)
 
 
 def array_get_buffer(array: ndarray) -> Tuple[Buffer, int, str]:
@@ -140,7 +148,7 @@ def get_peer_array(array: ndarray, peer_pe: int = None) -> ndarray:
         return
     buf, size, dtype = array_get_buffer(array)
     peer_buf = nvshmem.core.get_peer_buffer(buf, peer_pe)
-    return cupy.from_dlpack(peer_buf, copy=False).view(array.dtype).reshape(cupy.shape(array))
+    return _view_like(peer_buf, array)
 
 
 def get_multicast_array(team: Teams, array: ndarray) -> ndarray:
@@ -177,7 +185,7 @@ def get_multicast_array(team: Teams, array: ndarray) -> ndarray:
 
     buf, size, dtype = array_get_buffer(array)
     mc_buf = nvshmem.core.get_multicast_buffer(team, buf)
-    return cupy.from_dlpack(mc_buf, copy=False).view(array.dtype).reshape(cupy.shape(array))
+    return _view_like(mc_buf, array)
 
 
 def register_external_array(array: ndarray) -> ndarray:
@@ -186,9 +194,11 @@ def register_external_array(array: ndarray) -> ndarray:
     """
     if not _cupy_enabled:
         return
-    buf = Buffer.from_handle(int(array.data.ptr), get_size(array.shape, array.dtype))
+    if any(stride < 0 for stride in array.strides):
+        raise NvshmemInvalid("Tried to register an external array with negative strides")
+    buf = Buffer.from_handle(int(array.data.ptr), get_span_size(array.shape, array.strides, array.itemsize))
     registered_buf = nvshmem.core.register_external_buffer(buf)
-    return cupy.from_dlpack(registered_buf, copy=False).view(array.dtype).reshape(cupy.shape(array))
+    return _view_like(registered_buf, array)
 
 
 def unregister_external_array(array: ndarray) -> None:

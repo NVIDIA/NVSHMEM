@@ -5,7 +5,7 @@ The following are interoperability helpers for NVSHMEM4Py memory used in Torch
 """
 import nvshmem.core
 from nvshmem.core.memory import buffer
-from nvshmem.core.utils import get_size
+from nvshmem.core.utils import get_size, get_span_size
 from nvshmem.core._internal_tracking import _mr_references
 from nvshmem.core.nvshmem_types import *
 from nvshmem import bindings
@@ -46,6 +46,13 @@ def _is_tensor(tensor: Union[Tensor, object]) -> bool:
     if not _torch_enabled:
         return False
     return isinstance(tensor, Tensor)
+
+
+def _view_like(buf: Buffer, tensor: Tensor) -> Tensor:
+    """
+    Helper function to view ``buf`` with the dtype, shape and strides of ``tensor``
+    """
+    return torch.utils.dlpack.from_dlpack(buf).view(tensor.dtype).as_strided(tensor.shape, tensor.stride())
 
 
 def tensor_get_buffer(tensor: Tensor) -> Tuple[Buffer, int, str]:
@@ -141,7 +148,7 @@ def get_peer_tensor(tensor: Tensor, peer_pe: int = None) -> Tensor:
         return
     buf, size, dtype = tensor_get_buffer(tensor)
     peer_buf = nvshmem.core.get_peer_buffer(buf, peer_pe)
-    return torch.utils.dlpack.from_dlpack(peer_buf).view(tensor.dtype).view(tensor.shape)
+    return _view_like(peer_buf, tensor)
 
 
 def get_multicast_tensor(team: Teams, tensor: Tensor) -> Tensor:
@@ -177,7 +184,7 @@ def get_multicast_tensor(team: Teams, tensor: Tensor) -> Tensor:
         return
     buf, size, dtype = tensor_get_buffer(tensor)
     mc_buf = nvshmem.core.get_multicast_buffer(team, buf)
-    return torch.utils.dlpack.from_dlpack(mc_buf).view(tensor.dtype).view(tensor.shape)
+    return _view_like(mc_buf, tensor)
 
 
 def register_external_tensor(tensor: Tensor) -> Tensor:
@@ -186,9 +193,10 @@ def register_external_tensor(tensor: Tensor) -> Tensor:
     """
     if not _torch_enabled:
         return
-    buf = Buffer.from_handle(int(tensor.data_ptr()), get_size(tensor.shape, tensor.dtype))
+    strides = [stride * tensor.element_size() for stride in tensor.stride()]
+    buf = Buffer.from_handle(int(tensor.data_ptr()), get_span_size(tensor.shape, strides, tensor.element_size()))
     registered_buf = nvshmem.core.register_external_buffer(buf)
-    return torch.utils.dlpack.from_dlpack(registered_buf).view(tensor.dtype).view(tensor.shape)
+    return _view_like(registered_buf, tensor)
 
 
 def unregister_external_tensor(tensor: Tensor) -> None:

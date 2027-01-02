@@ -415,6 +415,40 @@ def test_fortran_morder_alloc_cupy():
     print("Done tsting allocating Fortran-ordered memory Cupy")
 
 
+def test_fortran_morder_peer_torch():
+    print("Testing peer view of Fortran-ordered memory Torch")
+    if not _torch_enabled:
+        print("WARNING: Torch not found. Not running Torch Interop test")
+        return
+    tensor = nvshmem.core.tensor((2, 3, 4), dtype=float32, morder="F")
+    tensor[:] = torch.arange(24, dtype=float32).view(2, 3, 4)
+    # Use the calling PE as the peer so that both views alias the same memory
+    peer_tensor = nvshmem.core.get_peer_tensor(tensor, nvshmem.core.my_pe())
+    try:
+        assert peer_tensor.stride() == tensor.stride()
+        assert torch.equal(peer_tensor, tensor)
+    finally:
+        nvshmem.core.free_tensor(tensor)
+    print("Done testing peer view of Fortran-ordered memory Torch")
+
+
+def test_fortran_morder_peer_cupy():
+    print("Testing peer view of Fortran-ordered memory Cupy")
+    if not _cupy_enabled:
+        print("WARNING: Cupy not found. Not running Cupy Interop test")
+        return
+    array = nvshmem.core.array((2, 3, 4), dtype="float32", morder="F")
+    array[:] = cupy.arange(24, dtype="float32").reshape(2, 3, 4)
+    # Use the calling PE as the peer so that both views alias the same memory
+    peer_array = nvshmem.core.get_peer_array(array, nvshmem.core.my_pe())
+    try:
+        assert peer_array.strides == array.strides
+        assert bool((peer_array == array).all())
+    finally:
+        nvshmem.core.free_array(array)
+    print("Done testing peer view of Fortran-ordered memory Cupy")
+
+
 import cuda.bindings.driver as driver
 import warnings
 
@@ -646,6 +680,8 @@ if __name__ == '__main__':
         test_buffer_scope_release_gc_free_reuse()
         test_fortran_morder_alloc_torch()
         test_fortran_morder_alloc_cupy()
+        test_fortran_morder_peer_torch()
+        test_fortran_morder_peer_cupy()
         test_external_buffer()
         test_get_peer_memory_scope()
         test_peer_buffer_reuse_updates_size()
